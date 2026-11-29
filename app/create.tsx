@@ -75,23 +75,35 @@ export default function CreateRoom() {
     }
   }
 
-  /** Manual fallback: turn typed text into coordinates. */
-  async function useTypedPlace() {
-    if (!manual.trim()) return;
+  /** Manual fallback: turn typed text into coordinates. Returns them, or null if not found. */
+  async function useTypedPlace(): Promise<{ lat: number; lng: number } | null> {
+    if (!manual.trim()) return null;
     try {
       const results = await Location.geocodeAsync(manual.trim());
       if (results.length === 0) {
-        return Alert.alert("Can't find that", 'Try a more specific place name.');
+        Alert.alert("Can't find that", 'Try a more specific place name.');
+        return null;
       }
-      setCoords({ lat: results[0].latitude, lng: results[0].longitude });
+      const found = { lat: results[0].latitude, lng: results[0].longitude };
+      setCoords(found);
       setPlaceLabel(manual.trim());
+      return found;
     } catch {
       Alert.alert('Lookup failed', 'Check your connection and try again.');
+      return null;
     }
   }
 
   async function handleCreate() {
-    if (!coords) {
+    // UAT finding: a tester typed a place but never tapped "Find", so the
+    // search used their old location. If the typed place hasn't been looked
+    // up yet, look it up now instead.
+    let where = coords;
+    if (manual.trim() && manual.trim() !== placeLabel) {
+      where = await useTypedPlace();
+      if (!where) return; // the lookup already showed why
+    }
+    if (!where) {
       return Alert.alert('Where are you?', 'Use your location or type a place.');
     }
 
@@ -103,8 +115,8 @@ export default function CreateRoom() {
         userId,
         nickname,
         cuisine,
-        lat: coords.lat,
-        lng: coords.lng,
+        lat: where.lat,
+        lng: where.lng,
         radiusM,
       });
       router.replace(`/room/${code}`);
@@ -154,9 +166,9 @@ export default function CreateRoom() {
           onChangeText={setManual}
           placeholder="e.g. SS15 Subang Jaya"
           placeholderTextColor={colors.muted}
-          onSubmitEditing={useTypedPlace}
+          onSubmitEditing={() => useTypedPlace()}
         />
-        <Pressable style={styles.findBtn} onPress={useTypedPlace}>
+        <Pressable style={styles.findBtn} onPress={() => useTypedPlace()}>
           <Text style={styles.ghostBtnText}>Find</Text>
         </Pressable>
       </View>
