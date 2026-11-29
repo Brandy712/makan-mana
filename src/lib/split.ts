@@ -41,8 +41,16 @@ export type SplitInput = {
   taxPct: number;      // SST, e.g. 6
   servicePct: number;  // service charge, e.g. 10
   payerId: string | null;
-  /** From a scanned receipt. All optional, so the keyed-in flow is unchanged. */
+  /**
+   * Each charge can be switched off: many kopitiams and mamaks add no
+   * service charge, and some include SST in the menu price.
+   * Both default to on, so older callers behave as before.
+   */
+  addService?: boolean;
+  addTax?: boolean;
+  /** Same as switching both off. Kept for older callers. */
   pricesIncludeCharges?: boolean;
+  /** From a scanned receipt. */
   serviceAmount?: number | null; // printed on the receipt; overrides servicePct
   taxAmount?: number | null;     // printed on the receipt; overrides taxPct
   rounding?: number;             // e.g. -0.01
@@ -101,21 +109,21 @@ export function calculateSplit(input: SplitInput): SplitResult {
   const itemsTotal = items.reduce((a, i) => a + i.amount, 0);
   const claimed = itemsTotal === 0 ? 0 : subtotal / itemsTotal;
 
-  let serviceTotal: number;
-  let taxTotal: number;
-  if (input.pricesIncludeCharges) {
-    serviceTotal = 0;
-    taxTotal = 0;
-  } else {
-    serviceTotal =
-      input.serviceAmount != null
-        ? input.serviceAmount * claimed
-        : subtotal * (servicePct / 100);
-    taxTotal =
-      input.taxAmount != null
-        ? input.taxAmount * claimed
-        : (subtotal + serviceTotal) * (taxPct / 100);
-  }
+  const addService = (input.addService ?? true) && !input.pricesIncludeCharges;
+  const addTax = (input.addTax ?? true) && !input.pricesIncludeCharges;
+
+  // SST is charged on the food AND the service charge, so with service
+  // switched off it's simply charged on the food.
+  const serviceTotal = !addService
+    ? 0
+    : input.serviceAmount != null
+      ? input.serviceAmount * claimed
+      : subtotal * (servicePct / 100);
+  const taxTotal = !addTax
+    ? 0
+    : input.taxAmount != null
+      ? input.taxAmount * claimed
+      : (subtotal + serviceTotal) * (taxPct / 100);
   const roundingTotal = (input.rounding ?? 0) * claimed;
 
   const shares: MemberShare[] = memberIds.map((memberId) => {

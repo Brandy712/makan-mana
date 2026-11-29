@@ -47,6 +47,7 @@ import {
   claimSeat,
   closeBill,
   confirmPaid,
+  setCharges,
   splitFor,
   subscribeToBill,
   toggleEater,
@@ -54,6 +55,7 @@ import {
 import { ensureSignedIn } from '../../src/lib/supabase';
 import { type BillItem } from '../../src/lib/split';
 import { colors, radius, text } from '../../src/lib/theme';
+import { ChargeSwitch } from '../../src/components/ChargeSwitch';
 
 const rm = (n: number) => `RM ${n.toFixed(2)}`;
 
@@ -146,6 +148,24 @@ export default function Bill() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => run(() => deleteBillItem(item.id)) },
     ]);
+  }
+
+  // Charges can't change once anyone has paid: their amount would change
+  // after they'd already sent the money. The database enforces this too.
+  const chargesLocked = settled || members.some((m) => m.paid_status !== 'unpaid');
+
+  async function handleCharge(which: 'service' | 'sst', on: boolean) {
+    if (!room || chargesLocked) return;
+    const addService = which === 'service' ? on : room.charge_service;
+    const addSst = which === 'sst' ? on : room.charge_sst;
+    // Show it straight away; the live update confirms it on every phone.
+    setRoom({ ...room, charge_service: addService, charge_sst: addSst });
+    try {
+      await setCharges(code, addService, addSst);
+    } catch (e: any) {
+      Alert.alert("Couldn't change that", e.message);
+      refresh();
+    }
   }
 
   async function handleUploadQr() {
@@ -342,19 +362,22 @@ export default function Bill() {
 
           <View style={styles.rule} />
           <SummaryRow label="Items" value={split.subtotal} />
-          {room.prices_include_charges ? (
-            <Text style={[text.muted, { paddingVertical: 6 }]}>SST & service charge already in the prices</Text>
-          ) : (
-            <>
-              <SummaryRow
-                label={room.service_amount != null ? 'Service charge' : `Service ${room.service_pct}%`}
-                value={split.service}
-              />
-              <SummaryRow
-                label={room.sst_amount != null ? 'SST' : `SST ${room.tax_pct}%`}
-                value={split.tax}
-              />
-            </>
+          <ChargeSwitch
+            label={room.service_amount != null ? 'Add service charge (from receipt)' : `Add service charge (${room.service_pct}%)`}
+            hint={room.charge_service ? rm(split.service) : 'Off: already in the prices or not charged'}
+            value={room.charge_service}
+            onChange={(on) => handleCharge('service', on)}
+            disabled={chargesLocked}
+          />
+          <ChargeSwitch
+            label={room.sst_amount != null ? 'Add SST (from receipt)' : `Add SST (${room.tax_pct}%)`}
+            hint={room.charge_sst ? rm(split.tax) : 'Off: already in the prices or not charged'}
+            value={room.charge_sst}
+            onChange={(on) => handleCharge('sst', on)}
+            disabled={chargesLocked}
+          />
+          {chargesLocked && !settled && (
+            <Text style={[text.muted, { fontSize: 12 }]}>Locked because someone has already paid.</Text>
           )}
           {split.rounding !== 0 && <SummaryRow label="Rounding / discount" value={split.rounding} />}
           <View style={styles.itemRow}>
@@ -393,6 +416,17 @@ export default function Bill() {
 
           {payer && iAmPayer && (
             <>
+              {room.qr_url && (
+                <>
+                  <Text style={[text.muted, { marginTop: 6 }]}>Your QR (this is what everyone sees)</Text>
+                  <QrImage uri={room.qr_url} />
+                  {!settled && (
+                    <Pressable onPress={handleUploadQr} disabled={busy} style={{ alignItems: 'center', marginBottom: 8 }}>
+                      <Text style={styles.link}>Change QR</Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
               <Text style={[text.muted, { marginTop: 6, marginBottom: 4 }]}>
                 Confirm each person once the money's in your account.
               </Text>
@@ -444,7 +478,7 @@ function YouOwe(props: {
       <Text style={[text.body, { marginTop: 10 }]}>
         You owe {props.payerName} <Text style={{ color: colors.primary, fontWeight: '800' }}>{rm(props.amount)}</Text>
       </Text>
-      {props.qrUrl && <Image source={{ uri: props.qrUrl }} style={styles.qr} resizeMode="contain" />}
+      {props.qrUrl && <QrImage uri={props.qrUrl} />}
       <Text style={[text.muted, { textAlign: 'center', marginBottom: 12 }]}>
         Screenshot this QR and scan it in your bank or e-wallet app.
       </Text>
@@ -655,6 +689,20 @@ function SeatPicker(props: { code: string; room: Room; members: Member[]; onDone
       </Pressable>
     </ScrollView>
   );
+}
+
+/** The payer's QR, or a clear message if the picture can't be loaded. */
+function QrImage({ uri }: { uri: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
+  if (failed) {
+    return (
+      <View style={[styles.statusBox, { marginVertical: 12 }]}>
+        <Text style={text.muted}>The QR picture couldn't be loaded. Ask the payer to upload it again.</Text>
+      </View>
+    );
+  }
+  return <Image source={{ uri }} style={styles.qr} resizeMode="contain" onError={() => setFailed(true)} />;
 }
 
 function SummaryRow({ label, value }: { label: string; value: number }) {

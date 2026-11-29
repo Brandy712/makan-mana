@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   castVote,
@@ -26,6 +26,14 @@ import { GoogleAttribution, PlaceArt, Rating } from '../../../src/components/Pla
 import { ensureSignedIn } from '../../../src/lib/supabase';
 import { colors, radius, text } from '../../../src/lib/theme';
 
+/** Shown when a request fails, e.g. no internet. The vote can simply be tapped again. */
+function showConnectionError() {
+  Alert.alert(
+    'No connection',
+    "Your vote wasn't saved. Check your internet connection and tap again."
+  );
+}
+
 export default function Vote() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -35,19 +43,28 @@ export default function Vote() {
   const [loading, setLoading] = useState(true);
 
   const checkForWinner = useCallback(async () => {
-    const room = await getRoom(code);
-    if (room?.status === 'decided') {
-      router.replace(`/room/${code}/result`);
+    try {
+      const room = await getRoom(code);
+      if (room?.status === 'decided') {
+        router.replace(`/room/${code}/result`);
+      }
+    } catch {
+      // Offline: the next update or tap will check again.
     }
   }, [code]);
 
   useEffect(() => {
     (async () => {
-      setUserId(await ensureSignedIn());
-      const [list, members] = await Promise.all([getCandidates(code), getMembers(code)]);
-      setCandidates(list);
-      setMemberCount(members.length);
-      setLoading(false);
+      try {
+        setUserId(await ensureSignedIn());
+        const [list, members] = await Promise.all([getCandidates(code), getMembers(code)]);
+        setCandidates(list);
+        setMemberCount(members.length);
+      } catch {
+        Alert.alert('No connection', "Couldn't load the restaurants. Check your internet connection and open the room again.");
+      } finally {
+        setLoading(false);
+      }
     })();
     return subscribeToRoom(code, checkForWinner);
   }, [code, checkForWinner]);
@@ -56,16 +73,24 @@ export default function Vote() {
     const current = candidates[index];
     if (!current || !userId) return;
 
-    await castVote(code, current.id, userId, liked);
+    try {
+      await castVote(code, current.id, userId, liked);
+    } catch {
+      return showConnectionError(); // stay on this card so they can tap again
+    }
 
     // A unanimous like ends the round immediately — that's the
     // "It's a match!" moment.
     if (liked) {
-      const [votes, members] = await Promise.all([getVotes(code), getMembers(code)]);
-      const winner = pickWinner(votes, members.length);
-      if (winner?.unanimous) {
-        await setWinner(code, winner.candidateId);
-        return router.replace(`/room/${code}/result`);
+      try {
+        const [votes, members] = await Promise.all([getVotes(code), getMembers(code)]);
+        const winner = pickWinner(votes, members.length);
+        if (winner?.unanimous) {
+          await setWinner(code, winner.candidateId);
+          return router.replace(`/room/${code}/result`);
+        }
+      } catch {
+        // The vote itself was saved; the match check runs again on the next vote.
       }
     }
 
@@ -78,10 +103,14 @@ export default function Vote() {
 
   /** Out of cards: fall back to whatever got the most likes. */
   async function finish() {
-    const [votes, members] = await Promise.all([getVotes(code), getMembers(code)]);
-    const winner = pickWinner(votes, members.length);
-    if (winner) await setWinner(code, winner.candidateId);
-    router.replace(`/room/${code}/result`);
+    try {
+      const [votes, members] = await Promise.all([getVotes(code), getMembers(code)]);
+      const winner = pickWinner(votes, members.length);
+      if (winner) await setWinner(code, winner.candidateId);
+      router.replace(`/room/${code}/result`);
+    } catch {
+      Alert.alert('No connection', "Couldn't work out the result. Check your internet connection and tap again.");
+    }
   }
 
   if (loading) {

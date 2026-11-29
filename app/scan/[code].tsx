@@ -14,7 +14,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -24,6 +23,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { applyReceipt, scanReceipt } from '../../src/services/bills';
 import { getBillItems } from '../../src/services/rooms';
 import { colors, radius, text } from '../../src/lib/theme';
+import { ChargeSwitch } from '../../src/components/ChargeSwitch';
 
 type Row = { key: string; label: string; amount: string };
 
@@ -37,7 +37,9 @@ export default function Scan() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const [phase, setPhase] = useState<'pick' | 'reading' | 'review'>('pick');
   const [rows, setRows] = useState<Row[]>([]);
-  const [include, setInclude] = useState(false);
+  // Each charge on its own: many places add SST but no service charge
+  const [addService, setAddService] = useState(true);
+  const [addSst, setAddSst] = useState(true);
   const [service, setService] = useState('0.00');
   const [sst, setSst] = useState('0.00');
   const [adjust, setAdjust] = useState('0.00');
@@ -66,7 +68,9 @@ export default function Scan() {
           amount: i.amount.toFixed(2),
         }))
       );
-      setInclude(r.pricesIncludeCharges);
+      // Switch a charge on only if the receipt adds it on top
+      setAddService(!r.pricesIncludeCharges && r.serviceCharge > 0);
+      setAddSst(!r.pricesIncludeCharges && r.sst > 0);
       setService(r.serviceCharge.toFixed(2));
       setSst(r.sst.toFixed(2));
       setAdjust((r.rounding + r.discount).toFixed(2));
@@ -80,7 +84,8 @@ export default function Scan() {
   }
 
   const itemsSum = useMemo(() => rows.reduce((a, r) => a + money(r.amount), 0), [rows]);
-  const ourTotal = itemsSum + (include ? 0 : money(service) + money(sst)) + money(adjust);
+  const ourTotal =
+    itemsSum + (addService ? money(service) : 0) + (addSst ? money(sst) : 0) + money(adjust);
   const receiptTotal = total.trim() ? money(total) : null;
   const matches = receiptTotal !== null && Math.abs(ourTotal - receiptTotal) <= 0.05;
 
@@ -102,9 +107,10 @@ export default function Scan() {
           code,
           {
             items,
-            pricesIncludeCharges: include,
-            serviceCharge: include ? 0 : money(service),
-            sst: include ? 0 : money(sst),
+            addService,
+            addSst,
+            serviceCharge: addService ? money(service) : 0,
+            sst: addSst ? money(sst) : 0,
             adjustments: money(adjust),
             total: receiptTotal,
           },
@@ -212,27 +218,13 @@ export default function Scan() {
       </View>
 
       <View style={styles.card}>
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={text.body}>Prices already include SST & service charge</Text>
-            <Text style={[text.muted, { marginTop: 2 }]}>
-              {include ? 'Nobody pays extra on top of the item prices.' : 'Charges below are shared out on top.'}
-            </Text>
-          </View>
-          <Switch
-            value={include}
-            onValueChange={setInclude}
-            trackColor={{ true: colors.primary, false: colors.line }}
-            thumbColor={colors.ink}
-          />
-        </View>
-
-        {!include && (
-          <>
-            <ChargeRow label="Service charge" value={service} onChange={setService} />
-            <ChargeRow label="SST" value={sst} onChange={setSst} />
-          </>
-        )}
+        <Text style={text.muted}>
+          Turn a charge off if it's already in the menu prices or the place doesn't charge it.
+        </Text>
+        <ChargeSwitch label="Add service charge" value={addService} onChange={setAddService} />
+        {addService && <ChargeRow label="Service charge amount" value={service} onChange={setService} />}
+        <ChargeSwitch label="Add SST" value={addSst} onChange={setAddSst} />
+        {addSst && <ChargeRow label="SST amount" value={sst} onChange={setSst} />}
         <ChargeRow label="Rounding / discount" value={adjust} onChange={setAdjust} />
         <ChargeRow label="Receipt total" value={total} onChange={setTotal} />
       </View>
@@ -306,7 +298,6 @@ const styles = StyleSheet.create({
   price: { width: 92, textAlign: 'right' },
   remove: { width: 24, alignItems: 'center' },
   link: { color: colors.primary, fontWeight: '700', paddingVertical: 6 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: 6 },
   chargeRow: { flexDirection: 'row', alignItems: 'center' },
   warning: {
     backgroundColor: colors.dangerBg,

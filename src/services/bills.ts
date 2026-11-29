@@ -64,7 +64,8 @@ export async function applyReceipt(
   code: string,
   receipt: {
     items: { label: string; amount: number }[];
-    pricesIncludeCharges: boolean;
+    addService: boolean;
+    addSst: boolean;
     serviceCharge: number;
     sst: number;
     adjustments: number; // rounding + discount, shared out like rounding
@@ -75,12 +76,27 @@ export async function applyReceipt(
   const { error } = await supabase.rpc('apply_receipt', {
     p_code: code,
     p_items: receipt.items,
-    p_include: receipt.pricesIncludeCharges,
+    p_include: !receipt.addService && !receipt.addSst,
     p_service: receipt.serviceCharge,
     p_sst: receipt.sst,
     p_rounding: receipt.adjustments,
     p_total: receipt.total,
     p_replace: replaceExisting,
+    p_add_service: receipt.addService,
+    p_add_sst: receipt.addSst,
+  });
+  if (error) throw error;
+}
+
+/**
+ * Switch the service charge and SST on or off for this bill. Any member
+ * can do it; the database refuses once someone has said "I've paid".
+ */
+export async function setCharges(code: string, addService: boolean, addSst: boolean) {
+  const { error } = await supabase.rpc('set_charges', {
+    p_code: code,
+    p_service: addService,
+    p_sst: addSst,
   });
   if (error) throw error;
 }
@@ -127,7 +143,8 @@ export function splitFor(room: Room | null, members: Member[], items: BillItem[]
     servicePct: room?.service_pct ?? 10,
     // payer_id holds an auth user id, but shares are keyed by members.id
     payerId: members.find((m) => m.user_id === room?.payer_id)?.id ?? null,
-    pricesIncludeCharges: room?.prices_include_charges ?? false,
+    addService: room?.charge_service ?? true,
+    addTax: room?.charge_sst ?? true,
     serviceAmount: room?.service_amount ?? null,
     taxAmount: room?.sst_amount ?? null,
     rounding: room?.rounding_amount ?? 0,

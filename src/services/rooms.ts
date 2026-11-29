@@ -6,6 +6,8 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { base64ToBytes } from '../lib/base64';
 import { findPlaces } from './places';
 
 export type Room = {
@@ -23,6 +25,8 @@ export type Room = {
   service_pct: number;
   // From a scanned receipt (supabase/002_receipts_and_payments.sql)
   prices_include_charges: boolean;
+  charge_service: boolean; // add a service charge? (005_optional_charges.sql)
+  charge_sst: boolean;     // add SST?
   service_amount: number | null;
   sst_amount: number | null;
   rounding_amount: number;
@@ -147,6 +151,8 @@ export function normaliseRoom(r: any): Room {
     tax_pct: Number(r.tax_pct),
     service_pct: Number(r.service_pct),
     prices_include_charges: !!r.prices_include_charges,
+    charge_service: r.charge_service ?? !r.prices_include_charges,
+    charge_sst: r.charge_sst ?? !r.prices_include_charges,
     service_amount: num(r.service_amount),
     sst_amount: num(r.sst_amount),
     rounding_amount: Number(r.rounding_amount ?? 0),
@@ -253,13 +259,6 @@ export async function deleteBillItem(id: string) {
   if (error) throw error;
 }
 
-export async function setCharges(code: string, taxPct: number, servicePct: number) {
-  const { error } = await supabase
-    .from('rooms')
-    .update({ tax_pct: taxPct, service_pct: servicePct })
-    .eq('code', code);
-  if (error) throw error;
-}
 
 /**
  * Uploads the payer's own DuitNow QR screenshot.
@@ -273,13 +272,24 @@ export async function uploadPaymentQr(
   code: string,
   fileUri: string
 ): Promise<string> {
-  const response = await fetch(fileUri);
-  const blob = await response.arrayBuffer();
-  const path = `${code}/${Date.now()}.jpg`;
+  // Re-save the picture as a JPEG no wider than 900 px before uploading.
+  // Phone screenshots are usually large PNGs: uploading them labelled as
+  // JPEG, or reading them with fetch(), can leave an empty or unreadable
+  // file on some phones, and then the QR never shows. Converting first
+  // means the file always matches its type and is a sensible size.
+  const context = ImageManipulator.manipulate(fileUri);
+  context.resize({ width: 900 });
+  const image = await context.renderAsync();
+  const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: true });
+  const bytes = base64ToBytes(saved.base64 ?? '');
+  if (bytes.length === 0) {
+    throw new Error("Couldn't read that picture. Try another screenshot of your QR.");
+  }
 
+  const path = `${code}/${Date.now()}.jpg`;
   const { error: uploadError } = await supabase.storage
     .from('qr')
-    .upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+    .upload(path, bytes, { contentType: 'image/jpeg', upsert: true });
   if (uploadError) throw uploadError;
 
   const { data } = supabase.storage.from('qr').getPublicUrl(path);

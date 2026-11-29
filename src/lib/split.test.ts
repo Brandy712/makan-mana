@@ -107,6 +107,36 @@ describe('calculateSplit', () => {
   });
 });
 
+describe('calculateSplit with charges switched off', () => {
+  const base = {
+    items: [{ id: '1', label: 'Food', amount: 100, eaterIds: ['a'] }],
+    memberIds: ['a'],
+    taxPct: 6,
+    servicePct: 10,
+    payerId: null,
+  };
+
+  it('SST only (no service charge), charged on the food alone', () => {
+    // RM100 + 6% = RM106, not RM116.60
+    const result = calculateSplit({ ...base, addService: false });
+    expect(result.service).toBe(0);
+    expect(result.tax).toBe(6);
+    expect(result.grandTotal).toBe(106);
+  });
+
+  it('service charge only (no SST)', () => {
+    const result = calculateSplit({ ...base, addTax: false });
+    expect(result.service).toBe(10);
+    expect(result.tax).toBe(0);
+    expect(result.grandTotal).toBe(110);
+  });
+
+  it('neither: everyone pays the menu price', () => {
+    const result = calculateSplit({ ...base, addService: false, addTax: false });
+    expect(result.grandTotal).toBe(100);
+  });
+});
+
 describe('calculateSplit with a scanned receipt', () => {
   // The Mamak receipt from receiptParser.test.ts: items 34.40,
   // service 3.44, SST 2.27, rounding -0.01, total 40.10
