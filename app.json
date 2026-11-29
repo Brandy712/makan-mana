@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Makan Mana",
+    "slug": "makan-mana",
+    "scheme": "makanmana",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-router",
+      ["expo-location", {
+        "locationWhenInUsePermission": "Makan Mana uses your location to find restaurants near you."
+      }],
+      ["expo-image-picker", {
+        "photosPermission": "Makan Mana needs photo access so you can upload your payment QR or a receipt photo.",
+        "cameraPermission": "Makan Mana uses the camera to scan your receipt."
+      }]
+    ]
+  }
+}
